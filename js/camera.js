@@ -6,8 +6,8 @@ const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const TIPS = [8, 12, 16, 20];
 const CORNERS = ['the nut, on the thickest string\'s side', 'the 12th fret (double dot), thickest string\'s side', 'the 12th fret, thinnest string\'s side', 'the nut, thinnest string\'s side'];
-const LOCKED = 'Locked onto your frets. The lines follow the guitar when you move. If they sit on the wrong frets, drag a corner, or press C to mark again.';
-const COLORS = { root: '#e2503a', tone: '#f3eedd', scale: '#9fd8bf', target: '#e8b84b' };
+const LOCKED = 'Following your fretboard. If the lines sit on the wrong frets, drag a corner or press C to mark it again.';
+const COLORS = { root: '#d6442f', tone: '#f6ecd4', scale: '#9fd8bf', target: '#f2b23e' };
 const NECK = 400;   // the tracker looks at the neck at about this many pixels long
 
 async function loadHands() {
@@ -19,7 +19,7 @@ async function loadHands() {
 export class Camera {
   on = false; mirror = true; follow = true; fingers = []; lock = false; shape = SHAPE; lost = 0;
 
-  // opts: quad (saved corners, 0-1 coordinates), shape (saved board taper), getDots(), onStatus(text), onQuad(quad, shape)
+  // opts: quad (saved corners, 0-1 coordinates), shape (saved board taper), getDots(), onStatus(text, kind: mark|ok|warn), onQuad(quad, shape)
   constructor(canvas, opts) {
     Object.assign(this, { canvas, ctx: canvas.getContext('2d'), quad: [], ...opts });
     this.shape ||= SHAPE;
@@ -38,7 +38,7 @@ export class Camera {
     await this.video.play();
     this.on = true;
     this.prompt();
-    if (!this.hands) loadHands().then(h => { this.hands = h; }, () => this.onStatus('Hand tracking could not load. It needs an internet connection the first time. The overlay still works without it.'));
+    if (!this.hands) loadHands().then(h => { this.hands = h; }, () => this.onStatus('Hand tracking could not load. It needs an internet connection the first time. The overlay still works without it.', 'warn'));
   }
   stop() {
     this.stream?.getTracks().forEach(t => t.stop());
@@ -48,7 +48,7 @@ export class Camera {
   calibrate() { this.quad = []; this.prompt(); }
   prompt() {
     const n = this.quad.length;
-    this.onStatus(n < 4 ? `Corner ${n + 1} of 4: click ${CORNERS[n]}. Roughly is fine.` : LOCKED);
+    this.onStatus(n < 4 ? `Click corner ${n + 1} of 4: ${CORNERS[n]}. Roughly is fine.` : LOCKED, n < 4 ? 'mark' : 'ok');
   }
   point(e) { const r = this.canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; }
   down(e) {
@@ -96,7 +96,7 @@ export class Camera {
     this.fingers = this.readFingers(invert3(G), w, h);
     for (const f of this.fingers) {
       ctx.beginPath(); ctx.arc(f.x, f.y, w / 110, 0, 7);
-      ctx.lineWidth = w / 400; ctx.strokeStyle = '#e8b84b'; ctx.stroke();
+      ctx.lineWidth = w / 400; ctx.strokeStyle = '#f2b23e'; ctx.stroke();
     }
   }
   pose(w, h, quad = this.quad) { return poseFromCorners(quad.map(q => ({ x: q.x * w, y: q.y * h })), this.shape); }
@@ -116,7 +116,7 @@ export class Camera {
     const { gray, gw, gh, T } = this.grey(w, h), r = snap(gray, gw, gh, this.quad.map(q => ({ x: q.x * gw, y: q.y * gh })));
     this.fresh = false; this.lock = r.ok; this.lost = 0;
     if (r.ok) { this.shape = r.shape; this.setPose(mul3(invert3(T), r.G), w, h); } else this.shape = SHAPE;
-    this.onStatus(r.ok ? LOCKED : 'Could not find the frets near your marks. Check that the fretboard is lit and facing the camera, then press C to mark again. Your outline is shown as you clicked it.');
+    this.onStatus(r.ok ? LOCKED : 'Could not find the frets near your marks. Check that the fretboard is lit and facing the camera, then press C to mark again. Your outline is shown as you clicked it.', r.ok ? 'ok' : 'warn');
     this.changed();
   }
   // Follow the guitar: each frame, look for the fret wires and board edges near where they were heading and move the outline onto them.
@@ -129,11 +129,11 @@ export class Camera {
     if (G) {
       this.setPose(mul3(invert3(T), G), w, h);
       this.vel = this.lost ? null : this.quad.map((q, i) => ({ x: q.x - was[i].x, y: q.y - was[i].y }));
-      if (this.lost > 45) this.onStatus(LOCKED);
+      if (this.lost > 45) this.onStatus(LOCKED, 'ok');
       this.lost = 0;
     } else {
       this.vel = null;
-      if (++this.lost === 45) this.onStatus('Lost sight of the fretboard. Show the whole neck, nut included, at about the distance it was; it locks on again by itself. Or press C to mark it again.');
+      if (++this.lost === 45) this.onStatus('Lost sight of the fretboard. Show the whole neck, nut included, at about the distance it was; it locks on again by itself. Or press C to mark it again.', 'warn');
     }
   }
   readFingers(inv, w, h) {
@@ -151,8 +151,8 @@ export class Camera {
     const ctx = this.ctx;
     this.quad.forEach((q, i) => {
       ctx.beginPath(); ctx.arc(q.x * w, q.y * h, w / 90, 0, 7);
-      ctx.fillStyle = '#e8b84b'; ctx.fill();
-      ctx.fillStyle = '#14263a'; ctx.font = `600 ${w / 70}px Barlow, sans-serif`; ctx.textAlign = 'center';
+      ctx.fillStyle = '#f2b23e'; ctx.fill();
+      ctx.fillStyle = '#1c130d'; ctx.font = `600 ${w / 70}px Barlow, sans-serif`; ctx.textAlign = 'center';
       ctx.fillText(i + 1, q.x * w, q.y * h + w / 210);
     });
   }
@@ -172,9 +172,9 @@ export class Camera {
       ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7);
       ctx.fillStyle = COLORS[d.kind]; ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.lineWidth = w / 900; ctx.strokeStyle = '#0e1c2c'; ctx.stroke();
-      if (d.label && r > w / 140) { ctx.fillStyle = d.kind === 'root' ? '#fff' : '#14263a'; ctx.font = `600 ${r * 1.05}px Barlow, sans-serif`; ctx.fillText(d.label, p.x, p.y + r * 0.08); }
+      ctx.lineWidth = w / 900; ctx.strokeStyle = '#1c130d'; ctx.stroke();
+      if (d.label && r > w / 140) { ctx.fillStyle = d.kind === 'root' ? '#fff' : '#1c130d'; ctx.font = `600 ${r * 1.05}px Barlow, sans-serif`; ctx.fillText(d.label, p.x, p.y + r * 0.08); }
     }
-    for (const q of this.quad) { const p = { x: q.x * w, y: q.y * this.canvas.height }; ctx.beginPath(); ctx.arc(p.x, p.y, w / 160, 0, 7); ctx.fillStyle = '#e8b84b'; ctx.fill(); }
+    for (const q of this.quad) { const p = { x: q.x * w, y: q.y * this.canvas.height }; ctx.beginPath(); ctx.arc(p.x, p.y, w / 160, 0, 7); ctx.fillStyle = '#f2b23e'; ctx.fill(); }
   }
 }

@@ -1,6 +1,6 @@
 import { SHARP, DEGREE, TUNING, MAX_FRET, SCALES, CHORDS, PROGRESSIONS, mod12, pcOf, pcName, midiName, flatKey, scalePcs, chordPcs, chordName,
   parseChord, voicings, voicingId, isMinor, transpose, toRoman, detectKey, easyVersion, hasOpen, suggestScales, progressionBars } from './theory.js';
-import { Fretboard, chordBox } from './fretboard.js';
+import { Fretboard, chordBox, cornerGuide } from './fretboard.js';
 import { Listener, chordFit } from './audio.js';
 import { Backing, STYLES } from './backing.js';
 import { Camera } from './camera.js';
@@ -13,12 +13,18 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 // S is saved between visits, T is not.
 const S = { root: 9, mode: 'scale', scale: 'Minor pentatonic', chord: '', shape: 0, capo: 0, where: 'all', at: 5, span: 4, labels: 'notes', flip: false,
   prog: '12-bar blues', style: 'Blues shuffle', bpm: 84, vol: 70, done: {}, songs: [], versions: {}, quad: [], lesson: LESSONS[0].id, ...JSON.parse(localStorage.woodshed || '{}') };
+if (typeof S.shape !== 'number') { S.taper = S.shape; S.shape = 0; }   // an earlier version kept the camera's board taper under this name
 const T = { custom: null, now: null, drill: null, result: '', dots: [], hist: [], lastRead: 0, song: null, easy: false, shift: 0, picks: [] };
 const save = () => { localStorage.woodshed = JSON.stringify(S); };
 
 const fb = new Fretboard($('#fretboard'), MAX_FRET);
 const listener = new Listener(), backing = new Backing();
-const camera = new Camera($('#video'), { quad: S.quad, shape: S.shape, getDots: () => T.dots, onStatus: t => { $('#cam-status').textContent = t; }, onQuad: (q, shape) => { S.quad = q; S.shape = shape; save(); } });
+const camera = new Camera($('#video'), { quad: S.quad, shape: S.taper, getDots: () => T.dots, onStatus: camStatus, onQuad: (q, taper) => { S.quad = q; S.taper = taper; save(); } });
+// The line under the camera picture. While marking, a small drawing shows which corner comes next.
+function camStatus(text, kind = '') {
+  Object.assign($('#cam-status'), { textContent: text }).dataset.kind = kind;
+  $('#guide').innerHTML = kind === 'mark' ? cornerGuide(camera.quad.length) : '';
+}
 
 // ---------- What is on the fretboard ----------
 const qLabel = q => ({ '': 'major', 'm': 'minor', '5': '5 (power chord)' })[q] || q;
@@ -57,10 +63,10 @@ function describe() {
   if (now) return `${chordName(now, fl)} in ${T.custom.label}` + (now.capo ? `, capo on fret ${now.capo}` : '');
   const where = S.where === 'all' ? '' : S.where === 'open' ? ', open position' : `, frets ${lo} to ${hi}`;
   if (S.mode === 'scale') return `${pcName(S.root, fl)} ${S.scale.toLowerCase()}${where}`;
-  const name = `${pcName(S.root, fl)} ${qLabel(S.chord)}`;
+  const name = pcName(S.root, fl) + (qLabel(S.chord) === S.chord ? S.chord : ' ' + qLabel(S.chord));
   if (S.shape < 0) return `${name}, every chord note${where}`;
   const v = shapes()[Math.min(S.shape, shapes().length - 1)];
-  return `${name}, ${v.label === 'Open' ? 'open shape' : v.label}` + (S.capo ? `, capo on fret ${S.capo} (sounds as ${pcName(S.root + S.capo, fl)}${S.chord})` : '');
+  return `${name}, ${v.label === 'Open' ? 'open shape' : v.label.replace(/^[WF]/, c => c.toLowerCase())}` + (S.capo ? `, capo on fret ${S.capo} (sounds as ${pcName(S.root + S.capo, fl)}${S.chord})` : '');
 }
 function refresh() {
   T.dots = computeDots();
@@ -73,34 +79,39 @@ function refresh() {
   save();
 }
 function syncControls() {
-  for (const b of $('#mode').children) b.setAttribute('aria-pressed', b.dataset.mode === S.mode);
-  const chord = S.mode === 'chord';
+  const press = (sel, key, v) => { for (const b of $(sel).children) b.setAttribute('aria-pressed', b.dataset[key] === String(v)); };
+  press('#mode', 'mode', S.mode); press('#root', 'root', S.root); press('#where', 'where', S.where);
+  const chord = S.mode === 'chord', vs = shapes(), k = Math.min(S.shape, vs.length - 1);
   $('#scale-row').hidden = chord;
   for (const id of ['#chord-row', '#shape-row']) $(id).hidden = !chord;
-  $('#capo-row').hidden = !chord || S.shape < 0;
-  $('#where-row').hidden = chord && S.shape >= 0;
-  $('#shape').innerHTML = shapes().map((v, i) => `<option value="${i}">${v.label} (${v.frets.map(f => f ?? 'x').join(v.frets.some(f => f > 9) ? ' ' : '')})</option>`).join('') + '<option value="-1">Every chord note</option>';
+  $('#capo-row').hidden = !chord || k < 0;
+  $('#where-row').hidden = chord && k >= 0;
+  $('#shape-pick').hidden = k < 0;
+  $('#all').checked = k < 0;
+  if (chord && k >= 0) { $('#shape-box').innerHTML = chordBox(chordName({ root: S.root, q: S.chord }, flats()), vs[k]); $('#shape-n').textContent = `${k + 1} of ${vs.length}`; }
   $('#prog').innerHTML = (T.custom ? `<option value="">${esc(T.custom.label)}</option>` : '') + Object.keys(PROGRESSIONS).map(p => `<option>${p}</option>`).join('');
-  const values = { root: S.root, scale: S.scale, chord: S.chord, shape: Math.min(S.shape, shapes().length - 1), capo: S.capo, where: S.where, at: S.at, labels: S.labels, prog: T.custom ? '' : S.prog, style: S.style, bpm: S.bpm, vol: S.vol };
+  const values = { scale: S.scale, chord: S.chord, capo: S.capo, at: S.at, labels: S.labels, prog: T.custom ? '' : S.prog, style: S.style, bpm: S.bpm, vol: S.vol };
   for (const [id, v] of Object.entries(values)) $('#' + id).value = v;
   $('#at').hidden = S.where !== 'at';
   $('#bpm-out').textContent = `${S.bpm} bpm`;
   $('#flip').checked = S.flip;
-  $('#band').textContent = backing.playing ? 'Stop the band' : 'Start the band';
+  $('#band-label').textContent = backing.playing ? 'Stop the band' : 'Start the band';
+  $('#band').classList.toggle('playing', backing.playing);
+  $('#phones').hidden = !(listener.on && backing.playing);
   if (!backing.playing) $('#now').textContent = '';
 }
 
-$('#root').innerHTML = SHARP.map((n, i) => `<option value="${i}">${n === pcName(i, true) ? n : `${n} / ${pcName(i, true)}`}</option>`).join('');
+$('#root').innerHTML = SHARP.map((_, i) => `<button data-root="${i}">${pcName(i, [3, 8, 10].includes(i))}</button>`).join('');
+$('#start-guide').innerHTML = cornerGuide();
 $('#scale').innerHTML = Object.keys(SCALES).map(s => `<option>${s}</option>`).join('');
 $('#chord').innerHTML = Object.keys(CHORDS).map(q => `<option value="${q}">${qLabel(q)}</option>`).join('');
 $('#style').innerHTML = Object.keys(STYLES).map(s => `<option>${s}</option>`).join('');
 
 const num = v => +v;
-const controls = { root: num, scale: String, chord: String, shape: num, capo: num, where: String, at: num, labels: String, style: String, bpm: num, vol: num };
+const controls = { scale: String, chord: String, capo: num, at: num, labels: String, style: String, bpm: num, vol: num };
 for (const [id, parse] of Object.entries(controls)) $('#' + id).addEventListener('input', e => {
   S[id] = parse(e.target.value);
-  if (id === 'where') S.span = 4;
-  if (id === 'root' || id === 'chord') S.shape = S.shape < 0 ? -1 : 0;
+  if (id === 'chord') S.shape = S.shape < 0 ? -1 : 0;
   refresh();
 });
 $('#prog').addEventListener('input', e => {
@@ -112,6 +123,7 @@ $('#prog').addEventListener('input', e => {
 });
 $('#mode').addEventListener('click', e => { if (e.target.dataset.mode) { S.mode = e.target.dataset.mode; refresh(); } });
 $('#flip').addEventListener('input', e => { S.flip = e.target.checked; refresh(); });
+$('#all').addEventListener('input', e => { S.shape = e.target.checked ? -1 : 0; refresh(); });
 $('#mirror').addEventListener('input', e => { camera.mirror = e.target.checked; camera.quad.forEach(q => { q.x = 1 - q.x; }); camera.changed(); });
 $('#follow').addEventListener('input', e => { camera.follow = e.target.checked; });
 
@@ -129,30 +141,33 @@ function toggleBand(on = !backing.playing) {
 }
 
 // ---------- Microphone and camera ----------
+const whyNot = (e, what) => e.name === 'NotFoundError' ? `No ${what} was found. Plug one in, then try again.`
+  : e.name === 'NotAllowedError' ? `The ${what} is blocked for this page. Click the icon at the left of the address bar, allow the ${what}, then try again.`
+  : `The ${what} could not start. Another app may be using it: close that app, then try again.`;
 async function toggleMic(on = !listener.on) {
   if (on === !!listener.on) return;
   try {
     if (on) await listener.start(); else listener.stop();
-  } catch {
-    $('#note-detail').textContent = 'The microphone is blocked. Allow it for this page in the address bar, then try again.';
+  } catch (e) {
+    $('#mic-hint').textContent = whyNot(e, 'microphone');
     return;
   }
-  $('#mic').textContent = on ? 'Turn off microphone' : 'Turn on microphone';
   $('#mic').setAttribute('aria-pressed', on);
-  clearHeard(on ? 'Listening. Play a note or a chord.' : 'The microphone is off.');
+  $('#hear-on').hidden = !on; $('#hear-off').hidden = on;
+  clearHeard(on && 'Listening. Play a note or a chord.');
+  syncControls();
 }
 async function toggleCam() {
   const on = !camera.on;
   try {
     if (on) await camera.start(); else camera.stop();
-  } catch {
-    $('#cam-status').textContent = 'The camera is blocked. Allow it for this page in the address bar, then try again.';
+  } catch (e) {
+    camStatus(whyNot(e, 'camera'), 'warn');
     return;
   }
-  $('#cam').textContent = on ? 'Turn off camera' : 'Turn on camera';
   $('#cam').setAttribute('aria-pressed', on);
   $('#video-box').hidden = !on; $('#stage-empty').hidden = on; $('#cam-tools').hidden = !on;
-  if (!on) $('#cam-status').textContent = '';
+  if (!on) camStatus('');
 }
 
 function clearHeard(text) {
@@ -260,14 +275,17 @@ function openLesson(id) {
 }
 function renderLesson() {
   const L = lesson(), n = LESSONS.indexOf(L), next = LESSONS[n + 1];
-  $('#lesson-list').innerHTML = LEVELS.map((name, i) => `<h3>${name}</h3>` + LESSONS.filter(l => l.level === i)
-    .map(l => `<a href="#lessons" data-lesson="${l.id}" class="${S.done[l.id] ? 'done' : ''}" ${l === L ? 'aria-current="true"' : ''}>${l.title}</a>`).join('')).join('');
+  $('#lesson-list').innerHTML = LEVELS.map((name, i) => {
+    const ls = LESSONS.filter(l => l.level === i);
+    return `<h3>${name} <small>${ls.filter(l => S.done[l.id]).length} of ${ls.length} done</small></h3>`
+      + ls.map(l => `<p><a href="#lessons" data-lesson="${l.id}" class="${S.done[l.id] ? 'done' : ''}" ${l === L ? 'aria-current="true"' : ''}>${l.title}</a></p>`).join('');
+  }).join('');
   const setup = [L.show && `The fretboard below shows ${describe()}.`,
     L.band && `The band is set to ${L.band.style === 'Metronome' ? 'a metronome' : esc(L.band.prog ? L.band.prog.toLowerCase() : L.band.chords.replaceAll(' ', ', '))} at ${L.band.bpm} bpm: press Start the band.`,
     L.show && 'To see it on your own guitar, open <a href="#play">Play</a> and turn on the camera.'].filter(Boolean).join(' ');
   $('#lesson').innerHTML = `<p class="crumb">${LEVELS[L.level]}, lesson ${n + 1} of ${LESSONS.length}</p><h1>${L.title}</h1>${L.body}
     ${setup ? `<p class="setup">${setup}</p>` : ''}<div id="drill"></div>
-    <p class="row"><button data-act="done">${S.done[L.id] ? 'Mark as not done' : 'Mark as done'}</button>${next ? `<button data-act="next">Next: ${next.title}</button>` : ''}</p>`;
+    <p class="row foot"><button data-act="done">${S.done[L.id] ? 'Mark as not done' : 'Mark as done'}</button>${next ? `<button data-act="next">Next: ${next.title}</button>` : ''}</p>`;
   renderDrill();
 }
 function renderDrill() {
@@ -345,8 +363,10 @@ function songData() {
   return { secs, flat, key: detectKey(flat), easy: T.easy ? easyVersion(flat) : null };
 }
 function renderSongs() {
-  $('#song-list').innerHTML = allSongs().map((s, i) => `<p><a href="#songs" data-song="${i}" ${s === T.song ? 'aria-current="true"' : ''}>${esc(s.title)}</a>${s.builtin ? '' : ` <button class="quiet" data-remove="${i}" aria-label="Remove ${esc(s.title)}">Remove</button>`}</p>`).join('');
-  if (!T.song) { $('#song').innerHTML = '<h1>Pick a song, or paste one</h1><p>You get its key, a chord box for every chord, an easier version with a capo, scales that fit for soloing, and a band that plays the chords while you practise.</p>'; return; }
+  const item = (s, i) => `<p><a href="#songs" data-song="${i}" ${s === T.song ? 'aria-current="true"' : ''}>${esc(s.title)}</a>${s.builtin ? '' : `<button class="quiet" data-remove="${i}" aria-label="Remove ${esc(s.title)}">Remove</button>`}</p>`;
+  const all = allSongs(), mine = S.songs.length;
+  $('#song-list').innerHTML = (mine ? '<h3>Your songs</h3>' + all.slice(0, mine).map(item).join('') : '') + '<h3>Songs to start with</h3>' + all.slice(mine).map((s, i) => item(s, i + mine)).join('');
+  if (!T.song) { $('#song').innerHTML = '<h1>Pick a song on the left, or add your own</h1><p>You get its key, a chord box for every chord, an easier version with a capo, scales that fit for soloing, and a band that plays the chords while you practise.</p>'; return; }
   const { secs, flat, key, easy } = songData(), capo = easy ? easy.capo : 0;
   const fl = flatKey(mod12(key.root - capo), key.minor), keyName = `${pcName(key.root, flatKey(key.root, key.minor))} ${key.minor ? 'minor' : 'major'}`;
   const shown = easy ? easy.shapes : flat;
@@ -357,16 +377,16 @@ function renderSongs() {
   let k = 0;
   $('#song').innerHTML = `<h1>${esc(T.song.title)}</h1>
     <p>Key of ${keyName}. ${uniq.length} chords, ${barre ? `${barre} of them without an open shape` : 'all with open shapes'}: ${level} level.</p>
-    <p class="row"><span class="seg"><button data-easy="0" aria-pressed="${!T.easy}">As written</button><button data-easy="1" aria-pressed="${T.easy}">Easier</button></span>
+    <p class="row"><button class="primary" data-act="playsong">Play along with the band</button><span class="seg"><button data-easy="0" aria-pressed="${!T.easy}">As written</button><button data-easy="1" aria-pressed="${T.easy}">Easier</button></span>
       <span class="stepper">Transpose <button data-shift="-1" aria-label="Down a semitone">−</button><b>${T.shift > 0 ? '+' : ''}${T.shift}</b><button data-shift="1" aria-label="Up a semitone">+</button></span></p>
     ${easy ? `<p class="setup">${capo ? `Put a capo on fret ${capo} and play these shapes.` : 'No capo needed.'} Richer chords are reduced to plain ones, and F, B and Bm are swapped for easier relatives.</p>` : ''}
     <div class="boxes">${uniq.map(([name, i]) => { const vs = voicings(shown[i]), k = version(T.song.title, shown[i]); return `<div><button data-pick="${i}">${chordBox(name, vs[k])}</button>
       <p class="pager"><button data-ver="${i}|-1" aria-label="Previous way to play ${name}">‹</button><span>${k + 1} of ${vs.length}</span><button data-ver="${i}|1" aria-label="Next way to play ${name}">›</button></p></div>`; }).join('')}</div>
+    <p class="hint">Click a chord to see it on the fretboard. The arrows step through other ways to play it; your choice is kept for this song.</p>
     ${secs.map(s => `<h3>${esc(s.name || 'Chords')}</h3><p class="chips">${s.chords.map(c => { const i = k++; return `<button data-pick="${i}">${chordName(shown[i], fl)}<small>${toRoman(c, key.root)}</small></button>`; }).join('')}</p>`).join('')}
     <h2>Solo over it</h2>
     <p class="chips">${suggestScales(key, flat).map(([r, name, why]) => `<button data-scale="${r}|${name}">${pcName(r, flatKey(r, SCALES[name].includes(3)))} ${name.toLowerCase()}<small>${why}</small></button>`).join('')}</p>
-    <p class="row"><button class="primary" data-act="playsong">Play along with the band</button></p>
-    <p class="hint">Use the arrows under a chord to step through every way of playing it; your choice is kept for this song. The band plays one bar per chord in the order above, in the style and tempo set on the Play page, and the fretboard and camera show the shape you chose for each bar.</p>`;
+    <p class="hint">The band plays one bar per chord in the order above, in the style and tempo set at the bottom. The fretboard and the camera show your chosen shape for each bar.</p>`;
 }
 function readSong() {
   const sections = parseSong($('#song-text').value);
@@ -375,12 +395,27 @@ function readSong() {
   S.songs.unshift(T.song);
   Object.assign(T, { easy: false, shift: 0 });
   $('#song-text').value = '';
+  $('#add-song').open = false;
   save(); renderSongs();
 }
 $('#song-title').addEventListener('input', e => { $('#ug').href = e.target.value.trim() ? `https://www.ultimate-guitar.com/search.php?search_type=title&value=${encodeURIComponent(e.target.value.trim())}` : 'https://www.ultimate-guitar.com/'; });
 
+// ---------- Light and dark ----------
+// Follows the system until the button is pressed; after that the choice is kept.
+const dark = () => S.theme ? S.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+function showTheme() {
+  if (S.theme) document.documentElement.dataset.theme = S.theme;
+  const b = $('#theme');
+  b.setAttribute('aria-label', `Switch to ${dark() ? 'light' : 'dark'} mode`);
+  b.title = b.getAttribute('aria-label');
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${dark()
+    ? '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.100v2.400M2.500 12h2.400M19.100 12h2.400M5.300 5.300l1.700 1.700M17 17l1.700 1.700M18.700 5.300L17 7M7 17l-1.700 1.700"/>'
+    : '<path d="M20 14.200A8.200 8.200 0 0 1 9.800 4a8.200 8.200 0 1 0 10.200 10.200z"/>'}</svg>`;
+}
+
 // ---------- Clicks, keys and navigation ----------
 const acts = {
+  theme: () => { S.theme = dark() ? 'light' : 'dark'; save(); showTheme(); },
   mic: () => toggleMic(), cam: toggleCam, band: () => toggleBand(), recal: () => camera.calibrate(),
   drill: startDrill, skip: () => drillNext(true), stopdrill: stopDrill, readsong: readSong,
   done: () => { S.done[S.lesson] = !S.done[S.lesson]; save(); renderLesson(); },
@@ -388,7 +423,7 @@ const acts = {
   playsong: () => { toggleBand(false); T.custom = { label: T.song.title, bars: songData().flat, shapes: T.picks }; refresh(); toggleBand(true); },
 };
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-act],[data-lesson],[data-song],[data-remove],[data-pick],[data-ver],[data-scale],[data-easy],[data-shift]');
+  const el = e.target.closest('[data-act],[data-lesson],[data-song],[data-remove],[data-pick],[data-ver],[data-scale],[data-easy],[data-shift],[data-root],[data-where],[data-shape]');
   if (!el) return;
   const d = el.dataset;
   if (d.act) acts[d.act]();
@@ -403,6 +438,9 @@ document.addEventListener('click', e => {
   else if (d.scale) { const [r, name] = d.scale.split('|'); Object.assign(S, { mode: 'scale', root: +r, scale: name, where: 'all' }); refresh(); }
   else if (d.easy) { T.easy = d.easy === '1'; renderSongs(); }
   else if (d.shift) { T.shift += +d.shift; renderSongs(); }
+  else if (d.root) { S.root = +d.root; if (S.shape >= 0) S.shape = 0; refresh(); }
+  else if (d.where) { S.where = d.where; S.span = 4; refresh(); }
+  else if (d.shape) { const n = shapes().length; S.shape = (Math.min(S.shape, n - 1) + +d.shape + n) % n; refresh(); }
 });
 document.addEventListener('keydown', e => {
   if (e.target.closest('input, textarea, select, button, a')) return;
@@ -418,6 +456,7 @@ function route() {
 }
 addEventListener('hashchange', route);
 
+showTheme();
 refresh();
 renderLesson();
 renderSongs();

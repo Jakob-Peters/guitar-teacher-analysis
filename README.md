@@ -30,15 +30,16 @@ Then open http://localhost:8765. It has to be `localhost`; the browser will not 
 1. Press **Turn on camera** and allow access.
 2. Click the four corners of the fretboard in the order the app asks: nut and 12th fret, thick-string side and thin-string side. Roughly is fine; it snaps to the real frets.
 3. Pick a scale or chord on the right. The dots appear on your guitar and on the fretboard diagram below.
-4. Press **Turn on microphone** for the tuner, and **Start the band** (or Space) for backing.
+4. Press **Turn on microphone** at the bottom left for the tuner, and **Start the band** (or Space) for backing.
 
 If the outline turns red, the app has lost the neck. Show the whole neck, nut included, and it locks on again. Press **C** to mark the fretboard again.
 
-For songs, go to **Songs**, paste a chord sheet and press **Read the chords**. Step through the versions of each chord with the arrows under it.
+For songs, go to **Songs**, press **Add a song**, paste a chord sheet and press **Read the chords**. Step through the versions of each chord with the arrows under it.
 
 ## Good to know
 
 - Works best with the neck fully in view, in decent light, at a steady distance.
+- Light and dark mode: the round button at the top right. It follows your system setting until you choose.
 - The hand-tracking model (Google's MediaPipe) and the fonts load from the internet; your camera and microphone are processed on your own machine.
 - No build step and no dependencies. It is plain HTML, CSS and JavaScript.
 - This is a hobby project. Expect rough edges.

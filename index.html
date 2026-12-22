@@ -8,14 +8,16 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<script>try { const t = JSON.parse(localStorage.woodshed || '{}').theme; if (t) document.documentElement.dataset.theme = t; } catch {}</script>
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#play">Woodshed</a>
+  <a class="brand" href="#play"><svg viewBox="0 0 20 22" aria-hidden="true"><defs><radialGradient id="burst" cx=".5" cy=".42" r=".62"><stop offset="0" stop-color="#f7c65a"/><stop offset=".55" stop-color="#d6442f"/><stop offset="1" stop-color="#3a1408"/></radialGradient></defs><path fill="url(#burst)" d="M10 21.5C7 18 1 11.5 1 6.6 1 3.2 4.6 1 10 1s9 2.2 9 5.6c0 4.900-6 11.400-9 14.900z"/></svg>Woodshed</a>
   <nav aria-label="Sections"><a href="#play">Play</a><a href="#lessons">Lessons</a><a href="#songs">Songs</a></nav>
   <div class="io">
-    <button id="mic" data-act="mic" aria-pressed="false">Turn on microphone</button>
-    <button id="cam" data-act="cam" aria-pressed="false">Turn on camera</button>
+    <button id="mic" class="device" data-act="mic" aria-pressed="false">Microphone</button>
+    <button id="cam" class="device" data-act="cam" aria-pressed="false">Camera</button>
+    <button id="theme" class="theme" data-act="theme"></button>
   </div>
 </header>
 
@@ -23,55 +25,69 @@
   <section id="play" class="view">
     <div class="stage">
       <div id="video-box" hidden><canvas id="video"></canvas></div>
-      <div id="stage-empty" class="empty">
+      <div id="stage-empty" class="start">
         <h1>See the notes on your own guitar</h1>
-        <p>Turn on the camera, point it at the neck and mark four corners of the fretboard. Whatever scale or chord you choose is then drawn on the real frets, and your fingertips are tracked against it.</p>
-        <p>Turn on the microphone and the app names every note and chord you play, and tells you whether it fits.</p>
-        <button class="primary" data-act="cam">Turn on camera</button>
+        <ol class="steps">
+          <li><b>Turn on the camera</b> and hold the guitar so the whole neck is in view.</li>
+          <li><b>Click the four corners</b> of the fretboard in the order shown. Roughly is fine: it snaps to your frets.</li>
+          <li><b>Pick a scale or chord</b> on the right. It is drawn on your frets and follows the guitar as you move.</li>
+        </ol>
+        <div id="start-guide"></div>
+        <div class="go">
+          <p class="row"><button class="primary big" data-act="cam">Turn on camera</button><a href="#lessons">New to guitar? Start with the first lesson</a></p>
+          <p class="hint">No camera? The fretboard at the bottom shows the same notes.</p>
+        </div>
       </div>
       <div class="cam-bar">
+        <div id="guide"></div>
         <p id="cam-status" role="status"></p>
-        <div id="cam-tools" hidden>
-          <button data-act="recal">Mark the fretboard again</button>
-          <label class="check"><input type="checkbox" id="mirror" checked> Mirror</label>
-          <label class="check"><input type="checkbox" id="follow" checked> Follow the guitar</label>
-        </div>
+        <button id="cam-tools" data-act="recal" hidden>Mark again <kbd>C</kbd></button>
       </div>
     </div>
     <aside class="panel">
-      <h2>On the fretboard</h2>
-      <div class="seg" id="mode"><button data-mode="scale">Scale</button><button data-mode="chord">Chord</button></div>
-      <label>Root <select id="root"></select></label>
-      <label id="scale-row">Scale <select id="scale"></select></label>
-      <label id="chord-row">Chord <select id="chord"></select></label>
-      <label id="shape-row">Shape <select id="shape"></select></label>
-      <label id="capo-row">Capo on fret <input id="capo" type="number" min="0" max="9"></label>
-      <label id="where-row">Where <span class="pair"><select id="where"><option value="all">Whole neck</option><option value="open">Open position</option><option value="at">Around fret</option></select><input id="at" type="number" min="1" max="12" aria-label="Fret"></span></label>
-      <label>Dots show <select id="labels"><option value="notes">Note names</option><option value="degrees">Scale degrees</option></select></label>
-      <h2>Band</h2>
-      <label>Progression <select id="prog"></select></label>
-      <label>Style <select id="style"></select></label>
-      <label>Tempo <span class="pair"><input id="bpm" type="range" min="50" max="180"><output id="bpm-out"></output></span></label>
-      <label>Volume <input id="vol" type="range" min="0" max="100"></label>
-      <p class="hint">Wear headphones while the microphone is on. Through speakers, the band drowns out your guitar.</p>
+      <h2>Show on the fretboard</h2>
+      <div class="seg wide" id="mode"><button data-mode="scale">Scale</button><button data-mode="chord">Chord</button></div>
+      <div class="field"><span id="root-label">Root note</span><div class="keys" id="root" role="group" aria-labelledby="root-label"></div></div>
+      <label class="field" id="scale-row">Scale <select id="scale"></select></label>
+      <label class="field" id="chord-row">Chord type <select id="chord"></select></label>
+      <div class="field" id="shape-row">
+        <span>Fingering</span>
+        <div id="shape-pick">
+          <div id="shape-box"></div>
+          <p class="pager"><button data-shape="-1" aria-label="Previous fingering">‹</button><span id="shape-n"></span><button data-shape="1" aria-label="Next fingering">›</button></p>
+        </div>
+        <label class="check"><input type="checkbox" id="all"> Every chord note on the neck</label>
+      </div>
+      <div class="field" id="where-row">
+        <span id="where-label">Where on the neck</span>
+        <div class="row"><div class="seg" id="where" role="group" aria-labelledby="where-label"><button data-where="all">Whole neck</button><button data-where="open">Open</button><button data-where="at">Around fret</button></div><input id="at" type="number" min="1" max="12" aria-label="Fret"></div>
+      </div>
+      <details class="more">
+        <summary>More options</summary>
+        <label class="field" id="capo-row">Capo on fret <input id="capo" type="number" min="0" max="9"></label>
+        <label class="field">Dots show <select id="labels"><option value="notes">Note names</option><option value="degrees">Scale degrees</option></select></label>
+        <label class="check"><input type="checkbox" id="flip"> Thickest string on top in the diagram</label>
+        <label class="check"><input type="checkbox" id="mirror" checked> Mirror the camera picture</label>
+        <label class="check"><input type="checkbox" id="follow" checked> Follow the guitar when it moves</label>
+      </details>
     </aside>
   </section>
 
   <section id="lessons" class="view" hidden>
-    <nav id="lesson-list" aria-label="Lessons"></nav>
+    <nav id="lesson-list" class="side" aria-label="Lessons"></nav>
     <article id="lesson" class="prose"></article>
   </section>
 
   <section id="songs" class="view" hidden>
-    <div class="song-in">
-      <h2>Add a song</h2>
-      <label>Title <input id="song-title" type="text" placeholder="Song and artist"></label>
-      <a id="ug" class="button" target="_blank" rel="noopener" href="https://www.ultimate-guitar.com/">Find the chords on Ultimate Guitar</a>
-      <label>Paste the chord sheet <textarea id="song-text" rows="8" placeholder="[Verse]&#10;G  D  Em  C"></textarea></label>
-      <button class="primary" data-act="readsong">Read the chords</button>
-      <p class="hint">Copy the chords from any site and paste them here. Only the chords are kept, not the lyrics.</p>
-      <h2>Your songs</h2>
+    <div class="side">
       <div id="song-list"></div>
+      <details id="add-song" class="add">
+        <summary>Add a song</summary>
+        <label class="field">Title <input id="song-title" type="text" placeholder="Song and artist"></label>
+        <label class="field">Chord sheet <textarea id="song-text" rows="7" placeholder="[Verse]&#10;G  D  Em  C"></textarea></label>
+        <p class="hint">Copy the chords from any site and paste them here. Only the chords are kept, not the lyrics. <a id="ug" target="_blank" rel="noopener" href="https://www.ultimate-guitar.com/">Find them on Ultimate Guitar</a></p>
+        <button class="primary" data-act="readsong">Read the chords</button>
+      </details>
     </div>
     <article id="song" class="prose"></article>
   </section>
@@ -79,19 +95,31 @@
 
 <footer class="dock">
   <div class="hear">
-    <div id="note">–</div>
-    <div class="meter" aria-hidden="true"><i id="needle"></i></div>
-    <p id="note-detail">The microphone is off.</p>
-    <p id="verdict"></p>
+    <div id="hear-off">
+      <p id="mic-hint">Turn on the microphone to see the note you play, how in tune it is and whether it fits.</p>
+      <button data-act="mic">Turn on microphone</button>
+    </div>
+    <div id="hear-on" hidden>
+      <div id="note">–</div>
+      <div class="meter" aria-hidden="true"><i id="needle"></i></div>
+      <p id="note-detail"></p>
+      <p id="verdict"></p>
+    </div>
   </div>
   <div class="board">
     <div class="board-bar">
-      <button class="primary" data-act="band" id="band">Start the band</button>
-      <span id="now"></span>
-      <span id="showing"></span>
-      <label class="check"><input type="checkbox" id="flip"> Thickest string on top</label>
+      <strong id="showing"></strong><span id="now" role="status"></span>
+      <span class="legend"><i class="root"></i>Root <i class="tone"></i>Chord note <i class="scale"></i>Scale note</span>
     </div>
     <svg id="fretboard" role="img" aria-label="Fretboard diagram"></svg>
+  </div>
+  <div class="transport">
+    <button class="primary" data-act="band" id="band"><span id="band-label">Start the band</span> <kbd>Space</kbd></button>
+    <label>Chords <select id="prog"></select></label>
+    <label>Style <select id="style"></select></label>
+    <label>Tempo <input id="bpm" type="range" min="50" max="180"> <output id="bpm-out"></output></label>
+    <label>Volume <input id="vol" type="range" min="0" max="100"></label>
+    <span class="hint" id="phones" hidden>Wear headphones while the microphone is on, or the band drowns out your guitar.</span>
   </div>
 </footer>
 <script type="module" src="js/app.js"></script>
